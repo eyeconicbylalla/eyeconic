@@ -76,7 +76,13 @@ async function main() {
   };
   const goHome = async () => {
     await send('Page.navigate', { url: URL });
-    await sleep(4500);
+    // Poll until the app is mounted — a fixed sleep loses the race whenever
+    // Vite re-transforms the graph after an edit (dev cold load).
+    for (let i = 0; i < 60; i++) {
+      await sleep(500);
+      const ready = await evaluate(`!!document.getElementById('mentors') && !!document.querySelector('nav')`);
+      if (ready) break;
+    }
     await evaluate(`document.documentElement.style.scrollBehavior = 'auto'`);
   };
   const scrollToSection = async (id) => {
@@ -347,6 +353,53 @@ async function main() {
   await evaluate(`(() => { const dots = [...document.querySelectorAll('#mentors [role="tab"]')].filter((t) => !t.className.includes('mentor-carousel__bar')); dots[3].click(); })()`);
   await sleep(700);
   check('mobile: dot click selects mentor', (await evaluate(ACTIVE_STATE)).activeIndex === 3);
+
+  // ── Frame stability through arrow clicks (2026-11-28 collapse fix) ──────
+  // The mobile frame height used to ride the active card's animating width:
+  // it dipped ~50% mid-transition in Chrome and collapsed to 0 permanently on
+  // iOS Safari. The 4:5 ratio now lives on the track, so an in-page rAF
+  // sampler must see a pixel-constant track height through every click.
+  console.log('\n== mobile: frame height must never move during arrow clicks ==');
+  for (const [w, h] of [[390, 844], [360, 800], [320, 800]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 2, mobile: true });
+    await sleep(500);
+    for (const dir of ['next', 'prev']) {
+      const before = (await evaluate(ACTIVE_STATE)).activeIndex;
+      await evaluate(`(() => {
+        window.__frameH = [];
+        const track = document.querySelector('.mentor-carousel__track');
+        window.__frameEnd = Date.now() + 1600;
+        const tick = () => { window.__frameH.push(track.offsetHeight); if (Date.now() < window.__frameEnd) requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      })()`);
+      await evaluate(`(() => {
+        const navs = [...document.querySelectorAll('.mentor-carousel__nav')];
+        (${dir === 'next' ? 'navs.pop()' : 'navs.shift()'}).click();
+      })()`);
+      await sleep(1900);
+      const stats = await evaluate(`(() => {
+        const h = window.__frameH || [];
+        return { n: h.length, min: h.length ? Math.min(...h) : null, max: h.length ? Math.max(...h) : null, end: h.length ? h[h.length - 1] : null };
+      })()`);
+      const after = (await evaluate(ACTIVE_STATE)).activeIndex;
+      const expected = dir === 'next' ? (before + 1) % 7 : (before + 6) % 7;
+      check(`${w}px: ${dir} arrow keeps frame height constant (±2px across ${stats.n} frames)`,
+        stats.n > 5 && Math.abs(stats.max - stats.min) <= 2, stats);
+      check(`${w}px: ${dir} arrow advances selection (${before}→${expected})`,
+        after === expected, { before, after });
+    }
+    const ratio = await evaluate(`(() => {
+      const cards = [...document.querySelectorAll('.mentor-carousel__card')];
+      const active = cards.find((c) => c.dataset.active === 'true');
+      return {
+        ratio: +(active.offsetWidth / active.offsetHeight).toFixed(3),
+        visible: cards.filter((c) => c.getBoundingClientRect().width > 1).length,
+      };
+    })()`);
+    check(`${w}px: active card still 4:5, exactly one visible card`,
+      Math.abs(ratio.ratio - 0.8) <= 0.02 && ratio.visible === 1, ratio);
+    if (w === 390) await shot('mobile-after-arrow-click');
+  }
 
   // ── Mobile 360x800: aspect holds at narrower width ──────────────────────
   console.log('\n== mobile 360x800: aspect sanity ==');

@@ -1143,8 +1143,19 @@
     }
 
     .mentor-carousel__track {
-      @apply w-full gap-0 px-12;
-      min-height: auto;
+      /* The 4:5 frame height lives HERE — definite and never animated —
+         instead of on the active card. The card's aspect-ratio used to ride
+         its own animating width (flex-basis/max-width transitions): the frame
+         dipped to ~50% mid-flight in Chrome and collapsed to 0 height for good
+         on iOS Safari when the incoming card handed off from the outgoing one.
+         The side gutters move from px-12 padding into width so the ratio
+         applies to the exact box the cards fill — card geometry is unchanged,
+         and the cards now stretch (align-items: stretch) to the fixed frame. */
+      @apply mx-auto gap-0;
+      flex: none;
+      width: calc(100% - 6rem);
+      min-height: 0;
+      aspect-ratio: 4 / 5;
     }
 
     .mentor-carousel__card {
@@ -1171,8 +1182,9 @@
       visibility: hidden;
     }
 
-    /* aspect-ratio 4/5 matches the intrinsic card art (1080x1350) so the
-       baked-in names/credentials are never cropped by a fixed track height. */
+    /* Matches the intrinsic card art (1080x1350) so the baked-in
+       names/credentials are never cropped. The ratio sits on the track above;
+       the card stretches to it and only its width animates. */
     .mentor-carousel__card[data-active='true'] {
       flex-grow: 1;
       flex-shrink: 1;
@@ -1183,7 +1195,6 @@
       opacity: 1;
       visibility: visible;
       pointer-events: auto;
-      aspect-ratio: 4 / 5;
     }
 
     .mentor-carousel__nav {
